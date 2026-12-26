@@ -1199,6 +1199,9 @@ public class LinesRetriever
      * thus may exhibit a significant delta slope when sheet absolute slope is high.
      * For these short filaments, we have to accept a slope within [0-, sheet slope] if sheet slope
      * is positive, and within [sheet slope, 0+] if sheet slope is negative.
+     * <p>
+     * Long filaments are very likely to be true staff lines, and their slope is reliable.
+     * On a curved page, it can depart from the global sheet slope, hence a larger tolerance.
      *
      * @return the collection of purged sloped filaments
      */
@@ -1220,8 +1223,12 @@ public class LinesRetriever
             double filSlope = LineUtil.getSlope(start, stop);
             final double slopeDiff = Math.abs(sheetSlope - filSlope);
 
-            if (slopeDiff > params.maxSlopeDiff) {
-                if (fil.getLength(HORIZONTAL) < params.minLengthForSlopeCheck) {
+            final int length = fil.getLength(HORIZONTAL);
+            final double maxDiff = (length >= params.minLongLength) ? params.maxLongSlopeDiff
+                    : params.maxSlopeDiff;
+
+            if (slopeDiff > maxDiff) {
+                if (length < params.minLengthForSlopeCheck) {
                     // Case of short filement
                     if ((filSlope >= minShortSlope) && (filSlope <= maxShortSlope)) {
                         continue;
@@ -1232,7 +1239,7 @@ public class LinesRetriever
                     logger.info(
                             "VIP discarded {} for delta slope {}",
                             fil,
-                            String.format("%.3f > %.3f", slopeDiff, params.maxSlopeDiff));
+                            String.format("%.3f > %.3f", slopeDiff, maxDiff));
                 }
 
                 toRemove.add(fil);
@@ -1567,6 +1574,15 @@ public class LinesRetriever
                 0.025,
                 "Maximum delta slope between filament and sheet");
 
+        private final Constant.Double maxLongSlopeDiff = new Constant.Double(
+                "radians",
+                0.045,
+                "Maximum delta slope between long filament and sheet");
+
+        private final Scale.Fraction minLongLength = new Scale.Fraction(
+                10,
+                "Minimum length for a filament to be considered as long");
+
         private final Constant.Double maxOneLineSlope = new Constant.Double(
                 "tangent",
                 0.001,
@@ -1788,6 +1804,9 @@ public class LinesRetriever
         /** Maximum delta slope between filament and sheet */
         final double maxSlopeDiff;
 
+        /** Maximum delta slope between long filament and sheet */
+        final double maxLongSlopeDiff;
+
         /** Maximum sticker thickness */
         final int maxStickerThickness;
 
@@ -1820,6 +1839,8 @@ public class LinesRetriever
 
         final int minLengthForSlopeCheck;
 
+        final int minLongLength;
+
         final int maxStickerConnectionLength;
 
         /** Minimum staff horizontal length. */
@@ -1846,6 +1867,7 @@ public class LinesRetriever
             topRatioForSlope = constants.topRatioForSlope.getValue();
             maxFilamentRotation = constants.maxFilamentRotation.getValue();
             maxSlopeDiff = constants.maxSlopeDiff.getValue();
+            maxLongSlopeDiff = constants.maxLongSlopeDiff.getValue();
             maxStickerGap = scale.toPixelsDouble(constants.maxStickerGap);
             maxThinStickerWeight = scale.toPixels(constants.maxThinStickerWeight);
             maxEndingDx = scale.toPixels(constants.maxEndingDx);
@@ -1853,6 +1875,7 @@ public class LinesRetriever
             patternJitter = scale.toPixels(constants.patternJitter);
             minRadius = scale.toPixels(constants.minRadius);
             minLengthForSlopeCheck = scale.toPixels(constants.minLengthForSlopeCheck);
+            minLongLength = scale.toPixels(constants.minLongLength);
             maxStickerConnectionLength = scale.toPixels(constants.maxStickerConnectionLength);
             minStaffLength = scale.toPixels(constants.minStaffLength);
             maxRightIndentation = scale.toPixels(constants.maxRightIndentation);
