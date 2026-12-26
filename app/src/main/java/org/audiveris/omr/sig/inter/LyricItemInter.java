@@ -41,6 +41,7 @@ import org.audiveris.omr.sig.ui.LinkTask;
 import org.audiveris.omr.sig.ui.UITask;
 import org.audiveris.omr.text.FontInfo;
 import org.audiveris.omr.text.TextBuilder;
+import org.audiveris.omr.text.SyllableSplitter;
 import org.audiveris.omr.text.TextChar;
 import static org.audiveris.omr.text.TextItem.boundsOf;
 import org.audiveris.omr.text.TextWord;
@@ -111,6 +112,9 @@ public class LyricItemInter
     @XmlAttribute(name = "syllabic")
     private SyllabicType syllabicType;
 
+    /** Bounds of each character in value, if known. Transient data. */
+    private List<Rectangle> charBounds;
+
     //~ Constructors -------------------------------------------------------------------------------
 
     /**
@@ -140,6 +144,7 @@ public class LyricItemInter
         super(textWord, Shape.LYRICS);
 
         itemKind = inferItemKind(value);
+        charBounds = textWord.getChars().stream().map(TextChar::getBounds).toList();
     }
 
     /**
@@ -550,6 +555,118 @@ public class LyricItemInter
         tasks.add(new LinkTask(system.getSig(), line, this, new Containment()));
 
         return tasks;
+    }
+
+    //--------------//
+    // splitByNotes //
+    //--------------//
+    /**
+     * Try to split this item, if several notes are located within its abscissa range.
+     *
+     * @return the sequence of items to replace this one, empty if no split is needed
+     */
+    public List<LyricItemInter> splitByNotes ()
+    {
+        if (!isSyllable() || (staff == null)) {
+            return Collections.emptyList();
+        }
+
+        final int length = value.length();
+        final Rectangle box = getBounds();
+        final int[] lefts = new int[length];
+        final int[] rights = new int[length];
+
+        for (int i = 0; i < length; i++) {
+            if ((charBounds != null) && (charBounds.size() == length)) {
+                final Rectangle b = charBounds.get(i);
+                lefts[i] = b.x;
+                rights[i] = b.x + b.width - 1;
+            } else {
+                // No precise data, use mean char width
+                lefts[i] = box.x + ((i * box.width) / length);
+                rights[i] = box.x + (((i + 1) * box.width) / length) - 1;
+            }
+        }
+
+        final List<Integer> cuts = new SyllableSplitter(
+                value,
+                lefts,
+                rights,
+                getNotesInRange(box.x, box.x + box.width),
+                staff.getSpecificInterline()).getCuts();
+
+        if (cuts.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        final List<LyricItemInter> items = new ArrayList<>();
+        int start = 0;
+
+        for (int i = 0; i <= cuts.size(); i++) {
+            final int stop = (i < cuts.size()) ? cuts.get(i) : length;
+            final Rectangle bounds = new Rectangle(
+                    lefts[start],
+                    box.y,
+                    rights[stop - 1] - lefts[start] + 1,
+                    box.height);
+            final LyricItemInter item = new LyricItemInter(
+                    null,
+                    bounds,
+                    getGrade(),
+                    value.substring(start, stop),
+                    getFontInfo(),
+                    new Point(bounds.x, (int) Math.rint(getLocation().getY())));
+            item.setStaff(staff);
+            items.add(item);
+            start = stop;
+        }
+
+        logger.debug("{} split into {}", this, items);
+
+        return items;
+    }
+
+    //-----------------//
+    // getNotesInRange //
+    //-----------------//
+    /**
+     * Report the abscissae of notes in staff, within the provided abscissa range.
+     *
+     * @param xMin range minimum
+     * @param xMax range maximum
+     * @return the sorted abscissae, heads side by side being counted once
+     */
+    private double[] getNotesInRange (int xMin,
+                                      int xMax)
+    {
+        final boolean lookAbove = staff.isPointBelow(location);
+        final int minDx = 2 * staff.getSpecificInterline();
+        final List<Integer> all = new ArrayList<>();
+
+        for (Measure measure : staff.getPart().getMeasures()) {
+            for (HeadChordInter chord : lookAbove //
+                    ? measure.getHeadChordsAbove(getLocation())
+                    : measure.getHeadChordsBelow(getLocation())) {
+                final Staff chordStaff = lookAbove ? chord.getBottomStaff() : chord.getTopStaff();
+                final int x = chord.getHeadLocation().x;
+
+                if ((chordStaff == staff) && (x >= xMin) && (x <= xMax)) {
+                    all.add(x);
+                }
+            }
+        }
+
+        Collections.sort(all);
+
+        final List<Integer> kept = new ArrayList<>();
+
+        for (int x : all) {
+            if (kept.isEmpty() || ((x - kept.get(kept.size() - 1)) >= minDx)) {
+                kept.add(x);
+            }
+        }
+
+        return kept.stream().mapToDouble(Integer::doubleValue).toArray();
     }
 
     //-------------//

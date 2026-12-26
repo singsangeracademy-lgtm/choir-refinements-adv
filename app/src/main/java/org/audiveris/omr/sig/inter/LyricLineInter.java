@@ -31,6 +31,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.awt.Rectangle;
+import java.util.ArrayList;
 import java.util.List;
 
 import javax.xml.bind.annotation.XmlAttribute;
@@ -103,6 +104,28 @@ public class LyricLineInter
 
         if (staff != null) {
             staff.getPart().addLyric(this);
+        }
+    }
+
+    //----------------//
+    // splitSyllables //
+    //----------------//
+    /**
+     * Split the items that OCR has glued together, according to the notes nearby.
+     */
+    public void splitSyllables ()
+    {
+        for (Inter inter : new ArrayList<>(getMembers())) {
+            final List<LyricItemInter> items = ((LyricItemInter) inter).splitByNotes();
+
+            if (!items.isEmpty()) {
+                inter.remove();
+
+                for (LyricItemInter item : items) {
+                    sig.addVertex(item);
+                    addMember(item);
+                }
+            }
         }
     }
 
