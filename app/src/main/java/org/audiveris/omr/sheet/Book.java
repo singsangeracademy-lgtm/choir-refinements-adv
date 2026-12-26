@@ -1895,6 +1895,20 @@ public class Book
         return promptedForUpgrade;
     }
 
+    //----------------//
+    // logSkippedStub //
+    //----------------//
+    /**
+     * Report that the provided stub, flagged as invalid because it contains no music,
+     * is skipped without impacting the processing of the other stubs.
+     *
+     * @param stub the invalid stub
+     */
+    private static void logSkippedStub (SheetStub stub)
+    {
+        logger.info("Sheet {} contains no music, it is skipped.", stub.getId());
+    }
+
     //---------------//
     // reachBookStep //
     //---------------//
@@ -1976,7 +1990,9 @@ public class Book
                         List<Future<Boolean>> futures = OmrExecutors.getCachedLowExecutor()
                                 .invokeAll(tasks);
 
-                        for (Future<Boolean> future : futures) {
+                        for (int i = 0; i < futures.size(); i++) {
+                            final Future<Boolean> future = futures.get(i);
+
                             try {
                                 if (!future.get()) {
                                     someFailure = true;
@@ -1984,6 +2000,8 @@ public class Book
                             } catch (InterruptedException | ExecutionException ex) {
                                 if (ex.getCause() instanceof StepPause) {
                                     logger.debug("StepPause in Future {}", future);
+                                } else if (!theStubs.get(i).isValid()) {
+                                    logSkippedStub(theStubs.get(i));
                                 } else {
                                     logger.warn("Future exception", ex);
                                     someFailure = true;
@@ -2001,6 +2019,10 @@ public class Book
 
                         // Final processing, one stub after the other
                         for (SheetStub stub : theStubs) {
+                            if (!stub.isValid()) {
+                                continue; // Sheet without music, already reported
+                            }
+
                             LogUtil.start(stub);
 
                             try {
@@ -2013,8 +2035,12 @@ public class Book
                             } catch (Exception ex) {
                                 // Exception raised on stub
                                 // Let processing continue for the other stubs
-                                logger.warn("Error processing stub");
-                                someFailure = true;
+                                if (!stub.isValid()) {
+                                    logSkippedStub(stub);
+                                } else {
+                                    logger.warn("Error processing stub");
+                                    someFailure = true;
+                                }
                             } finally {
                                 stub.printWatch(false);
                                 if (swap) {
@@ -2029,6 +2055,10 @@ public class Book
                 } else {
                     // Process one stub after the other
                     for (SheetStub stub : theStubs) {
+                        if (!stub.isValid()) {
+                            continue; // Sheet without music, already reported
+                        }
+
                         LogUtil.start(stub);
 
                         try {
@@ -2041,8 +2071,12 @@ public class Book
                         } catch (Exception ex) {
                             // Exception raised on stub
                             // Let processing continue for the other stubs
-                            logger.warn("Error processing stub {}", ex.getMessage(), ex);
-                            someFailure = true;
+                            if (!stub.isValid()) {
+                                logSkippedStub(stub);
+                            } else {
+                                logger.warn("Error processing stub {}", ex.getMessage(), ex);
+                                someFailure = true;
+                            }
                         } finally {
                             stub.printWatch(false);
                             if (swap) {
@@ -2057,7 +2091,8 @@ public class Book
                     logger.info("End of {}", this);
                 }
 
-                return !someFailure;
+                // Sheets without music (cover, notes, ...) are skipped, but some music must remain
+                return !someFailure && !getValidStubs(theStubs).isEmpty();
             } finally {
                 LogUtil.stopStub();
                 StepMonitoring.notifyStop();
