@@ -75,6 +75,9 @@ public class GridBuilder
     @Navigable(false)
     private final Sheet sheet;
 
+    /** True if the page has already been straightened. */
+    private boolean straightened;
+
     //~ Constructors -------------------------------------------------------------------------------
 
     /**
@@ -116,7 +119,7 @@ public class GridBuilder
             linesRetriever.createBothLags();
 
             // Display
-            if (OMR.gui != null) {
+            if ((OMR.gui != null) && !straightened) {
                 sheet.getSheetEditor().refresh();
 
                 final SheetAssembly assembly = sheet.getStub().getAssembly();
@@ -147,6 +150,19 @@ public class GridBuilder
 
             // Complete horizontal lag with short horizontal sections
             linesRetriever.addShortSections();
+
+            // If page sides lean too much, straighten the page and start again
+            watch.start("straighten");
+
+            if (!straightened && new PageStraightener(sheet).straighten()) {
+                sheet.getStaffManager().reset();
+
+                final GridBuilder builder = new GridBuilder(sheet);
+                builder.straightened = true;
+                builder.buildInfo();
+
+                return;
+            }
 
             // Retrieve the vertical barlines and thus the systems
             watch.start("retrieveBarlines");
