@@ -29,10 +29,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Class <code>PartCollation</code> is in charge of collecting and combining parts across
@@ -50,12 +52,11 @@ import java.util.Set;
  * </ol>
  * <li>Parts cannot be swapped from one system to the other. In other words, we cannot have say
  * partA followed by partB in a system, and partB followed by partA in another system.</li>
- * <li>A part with 2 standard staves, likely to be the piano part if any, is used as a pivot to
- * align collations.</li>
- * <li>Otherwise, since additional parts appear at the top of a system, rather than at the bottom,
- * we process part collation bottom up.</li>
- * <li>When available, we use the part names (or abbreviations) to help the collation algorithm,
- * but this is questionable for lack of OCR reliability on part names and abbreviations.
+ * <li>Systems with the highest number of parts are processed first, since they tell which parts can
+ * appear together. In smaller systems, some parts are hidden or share the same staff.</li>
+ * <li>A part generally keeps the same clef at the beginning of each system.</li>
+ * <li>When available, we use the part names (or abbreviations). Simple voice labels, such as "I",
+ * "II" or "S.A.", are not reliable enough to reject a part.</li>
  * </ul>
  *
  * @author Hervé Bitteur
@@ -71,17 +72,25 @@ public class PartCollation
     public static final List<StaffConfig> PIANO_CONFIG = StaffConfig.decodeCsv(
             constants.pianoStaffConfig.getValue());
 
+    /** Cost of creating a new record. Skipping an existing record is free. */
+    private static final double NEW_RECORD_COST = 2.0;
+
+    /** Cost of assigning a part to a record with a different clef. */
+    private static final double CLEF_COST = 1.0;
+
+    /** Cost of assigning a part to a record with a different name, when names are not reliable. */
+    private static final double NAME_COST = 0.5;
+
+    /** Roman or arabic voice numbers (H being often read for II), or SATB letters. */
+    private static final Pattern VOICE_LABEL = Pattern.compile(
+            "[IVXH1-8l|]{1,4}\\.?|([SATB][.,/ ]*){1,4}[1-4]?");
+
     //~ Instance fields ----------------------------------------------------------------------------
 
     /**
      * The sorted list of logical parts, each with its affiliated physical parts.
      */
     private final List<Record> records = new ArrayList<>();
-
-    /**
-     * All logical names.
-     */
-    final Set<String> logicalNames = new LinkedHashSet<>();
 
     /**
      * Are the score LogicalPart's locked?.
@@ -105,11 +114,6 @@ public class PartCollation
             // Allocate the records
             for (LogicalPart logical : logicals) {
                 records.add(new Record(logical));
-
-                final String logicalName = logical.getName();
-                if (logicalName != null) {
-                    logicalNames.add(logicalName);
-                }
             }
         }
 
@@ -118,20 +122,152 @@ public class PartCollation
 
     //~ Methods ------------------------------------------------------------------------------------
 
-    //-----------//
-    // addRecord //
-    //-----------//
+    //-------//
+    // align //
+    //-------//
     /**
-     * Build a new Record based on provided PartRef and insert it at last position,
-     * according to provided direction, in the list of records.
+     * Align the candidate parts of a system with the available records, top down.
+     * <p>
+     * The vertical order of parts is always preserved.
+     * Among all possible alignments, we choose the one with minimum total cost.
+     * In case of equality, the upper record is preferred.
      *
-     * @param dir     -1 for up, +1 for down
-     * @param partRef the provided candidate partRef
-     * @param records (output) the records to be augmented
+     * @param sequence the candidate parts, those manually assigned being excluded
+     * @param manuals  records already used by manual assignment
      */
-    private void addRecord (int dir,
-                            PartRef partRef,
-                            List<Record> records)
+    private void align (List<PartRef> sequence,
+                        Set<Record> manuals)
+    {
+        final List<Record> available = new ArrayList<>(records);
+        available.removeAll(manuals);
+
+        final int nc = sequence.size();
+        final int nr = available.size();
+
+        // costs[ic][ir]: minimum cost to process candidates from ic on, with records from ir on
+        final double[][] costs = new double[nc + 1][nr + 1];
+
+        for (int ic = nc - 1; ic >= 0; ic--) {
+            costs[ic][nr] = costs[ic + 1][nr] + NEW_RECORD_COST;
+
+            for (int ir = nr - 1; ir >= 0; ir--) {
+                final double match = matchCost(sequence.get(ic), available.get(ir))
+                        + costs[ic + 1][ir + 1];
+                final double create = NEW_RECORD_COST + costs[ic + 1][ir];
+                costs[ic][ir] = Math.min(match, Math.min(create, costs[ic][ir + 1]));
+            }
+        }
+
+        int ic = 0;
+        int ir = 0;
+
+        while (ic < nc) {
+            final PartRef partRef = sequence.get(ic);
+            final double best = costs[ic][ir];
+
+            if ((ir < nr) && (matchCost(partRef, available.get(ir)) + costs[ic + 1][ir + 1]
+                    <= best)) {
+                final Record record = available.get(ir);
+                record.include(partRef);
+
+                if (!logicalsLocked && (record.logical.getName() == null)) {
+                    record.logical.setName(partRef.getName());
+                }
+
+                ic++;
+                ir++;
+            } else if (NEW_RECORD_COST + costs[ic + 1][ir] <= best) {
+                if (!logicalsLocked) {
+                    // Insert a brand new record, right before the next available one if any
+                    final int index = (ir < nr) ? records.indexOf(available.get(ir))
+                            : records.size();
+                    records.add(index, createRecord(partRef));
+                } else {
+                    logger.info("  Cannot map {} to any logical", partRef.toQualifiedString());
+                }
+
+                ic++;
+            } else {
+                ir++;
+            }
+        }
+    }
+
+    //--------------------//
+    // areClefsCompatible //
+    //--------------------//
+    private static boolean areClefsCompatible (String one,
+                                               String two)
+    {
+        if ((one == null) || (two == null) || (one.length() != two.length())) {
+            return true; // We can't tell
+        }
+
+        for (int i = 0; i < one.length(); i++) {
+            final char c1 = one.charAt(i);
+            final char c2 = two.charAt(i);
+
+            if ((c1 != '?') && (c2 != '?') && (c1 != c2)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    //---------//
+    // collate //
+    //---------//
+    /**
+     * The heart of the part collation algorithm, when we collate parts across several pages.
+     * <p>
+     * The systems with the highest number of parts are processed first, because they tell which parts
+     * can appear together. Smaller systems, where some parts are hidden or share the same
+     * staff, are then easier to align.
+     *
+     * @param sequences a list of sequences of candidate parts (one sequence = one system)
+     */
+    private void collate (List<List<PartRef>> sequences)
+    {
+        final List<List<PartRef>> sorted = new ArrayList<>(sequences);
+        sorted.sort(Comparator.comparingInt( (List<PartRef> sequence) -> -sequence.size()));
+
+        for (List<PartRef> sequence : sorted) {
+            // Respect manual assignments if any
+            final Set<Record> manuals = new LinkedHashSet<>();
+            final List<PartRef> candidates = new ArrayList<>();
+
+            for (PartRef partRef : sequence) {
+                if (partRef.isManual()) {
+                    final Record record = getRecord(partRef.getLogicalId());
+                    if (record != null) {
+                        manuals.add(record);
+                        record.partRefs.add(partRef);
+                    }
+                } else {
+                    candidates.add(partRef);
+                }
+            }
+
+            align(candidates, manuals);
+        }
+
+        if (!logicalsLocked) {
+            // Assign ids to logical parts
+            renumberRecords();
+        }
+    }
+
+    //--------------//
+    // createRecord //
+    //--------------//
+    /**
+     * Build a new Record based on provided PartRef.
+     *
+     * @param partRef the provided candidate partRef
+     * @return the created record
+     */
+    private Record createRecord (PartRef partRef)
     {
         // Create a brand new logical part for this candidate part
         final LogicalPart logical = new LogicalPart(
@@ -144,199 +280,9 @@ public class PartCollation
         logger.debug("Created {} from {}", logical, partRef);
 
         final Record record = new Record(logical);
-        record.partRefs.add(partRef);
+        record.include(partRef);
 
-        if (logical.getName() != null) {
-            logicalNames.add(logical.getName());
-        }
-
-        // Insert at proper end of records
-        records.add(dir < 0 ? 0 : records.size(), record);
-    }
-
-    //---------//
-    // biIndex //
-    //---------//
-    /**
-     * Report the index in provided PartRef's sequence of the (first) 2-staff PartRef.
-     *
-     * @param sequence sequence of partRef's
-     * @return index of bi-staff part in sequence, or -1 if not found
-     */
-    private int biIndex (List<PartRef> sequence)
-    {
-        for (PartRef partRef : sequence) {
-            if (partRef.getStaffCount() == 2) {
-                return sequence.indexOf(partRef);
-            }
-        }
-
-        return -1;
-    }
-
-    //---------//
-    // collate //
-    //---------//
-    /**
-     * The heart of the part collation algorithm, when we collate parts across several pages.
-     *
-     * @param sequences a list of sequences of candidate parts (one sequence = one system)
-     */
-    private void collate (List<List<PartRef>> sequences)
-    {
-        // Piano-like part record found, if any
-        Record biRecord = null;
-
-        // Process each sequence of candidate parts in turn
-        // One such sequence = one system
-        for (int iSeq = 0; iSeq < sequences.size(); iSeq++) {
-            final List<PartRef> sequence = sequences.get(iSeq);
-            final int biIndex = biIndex(sequence);
-
-            // Respect manual assignments if any
-            final Set<Record> manuals = new LinkedHashSet<>();
-            for (PartRef partRef : sequence) {
-                if (partRef.isManual()) {
-                    final Record record = getRecord(partRef.getLogicalId());
-                    if (record != null) {
-                        manuals.add(record);
-                        record.partRefs.add(partRef);
-                    }
-                }
-            }
-
-            if (iSeq == 0) {
-                dispatch(sequence, records, +1, manuals);
-            } else {
-                if ((biRecord != null) && (biIndex != -1)) {
-                    // Align on the biRecord
-                    biRecord.partRefs.add(sequence.get(biIndex));
-
-                    // Process parts above biRecord
-                    dispatch(
-                            sequence.subList(0, biIndex),
-                            records.subList(0, records.indexOf(biRecord)),
-                            -1,
-                            manuals);
-
-                    // Process parts below biRecord
-                    dispatch(
-                            sequence.subList(biIndex + 1, sequence.size()),
-                            records.subList(records.indexOf(biRecord) + 1, records.size()),
-                            +1,
-                            manuals);
-                } else {
-                    dispatch(sequence, records, -1, manuals);
-                }
-            }
-
-            if (biRecord == null) {
-                biRecord = getBiRecord();
-            }
-        }
-
-        if (!logicalsLocked) {
-            // Assign ids to logical parts
-            renumberRecords();
-        }
-    }
-
-    //----------//
-    // dispatch //
-    //----------//
-    /**
-     * Dispatch the list of candidate PartRef's (the parts of a system) to the current list
-     * of records.
-     *
-     * @param sequence the (sub-system) candidate parts to dispatch
-     * @param records  the [sub-]list of records available
-     * @param dir      -1 or +1 for browsing up or down
-     * @param manuals  records already used by manual assignment
-     */
-    private void dispatch (List<PartRef> sequence,
-                           List<Record> records,
-                           int dir,
-                           Set<Record> manuals)
-    {
-        final int ic1 = (dir > 0) ? 0 : (sequence.size() - 1); // Starting sequence index value
-        final int ic2 = (dir > 0) ? sequence.size() : (-1); // Breaking sequence index value
-        int recordIndex = (dir > 0) ? (-1) : records.size(); // Current index in defined records
-
-        CandidateLoop:
-        for (int ic = ic1; ic != ic2; ic += dir) {
-            final PartRef partRef = sequence.get(ic);
-            final List<StaffConfig> staffConfigs = partRef.getStaffConfigs();
-            logger.debug("\nCandidate {}", partRef.toQualifiedString());
-
-            if (partRef.isManual()) {
-                continue; // Candidate part already assigned manually
-            }
-
-            // Check against defined records
-            recordIndex += dir;
-
-            for (; ((dir > 0) && (recordIndex < records.size())) || ((dir < 0)
-                    && (recordIndex >= 0)); recordIndex += dir) {
-                final Record record = records.get(recordIndex);
-
-                if (manuals.contains(record)) {
-                    continue; // Candidate part must skip this record
-                }
-
-                final LogicalPart logical = record.logical;
-                logger.debug("  Comparing with {}", logical);
-
-                // Check parts are compatible in terms of staves counts
-                if (logical.getStaffCount() != partRef.getStaffCount()) {
-                    logger.debug("   Staff count incompatibility");
-                    continue;
-                }
-
-                // Check parts are compatible in terms of line counts
-                // For backward compatibility w/ old OMRs, check is made only if line counts exist
-                if (!staffConfigs.isEmpty() //
-                        && !logical.getStaffConfigs().isEmpty() //
-                        && !Objects.deepEquals(logical.getStaffConfigs(), staffConfigs)) {
-                    logger.debug("    Line counts incompatibility");
-                    continue;
-                }
-
-                // Check candidate name
-                final String name = partRef.getName();
-                if ((name != null) //
-                        && !name.equalsIgnoreCase(logical.getName()) //
-                        && !name.equalsIgnoreCase(logical.getAbbreviation())) {
-                    logger.debug("    Name incompatibility");
-                    continue;
-                }
-
-                logger.debug("    Success");
-                record.partRefs.add(partRef);
-
-                // Use name of affiliate part to define abbreviation of logical?
-                final String resAbbrev = logical.getAbbreviation();
-                if (resAbbrev == null) {
-                    final String resName = logical.getName();
-                    final String affiName = partRef.getName();
-                    if ((affiName != null) //
-                            && !affiName.equals(resName) //
-                            && (resName == null || affiName.length() < logical.getName().length()) //
-                            && !logicalNames.contains(affiName)) {
-                        logical.setAbbreviation(affiName);
-                    }
-                }
-
-                continue CandidateLoop;
-            }
-
-            logger.debug("  No more records available");
-
-            if (!logicalsLocked) {
-                addRecord(dir, partRef, records); // Create a brand new record for this candidate
-            } else {
-                logger.info("  Cannot map {} to any logical", partRef.toQualifiedString());
-            }
-        }
+        return record;
     }
 
     //-------------//
@@ -368,28 +314,6 @@ public class PartCollation
         }
 
         logger.info("PartCollation records:{}", sb);
-    }
-
-    //-------------//
-    // getBiRecord //
-    //-------------//
-    /**
-     * Report the (first) record, if any, among the current sequence of records, which could
-     * be the piano part.
-     *
-     * @return the 2-staff piano record found or null
-     */
-    private Record getBiRecord ()
-    {
-        for (Record record : records) {
-            final List<StaffConfig> configs = record.logical.getStaffConfigs();
-
-            if (Objects.deepEquals(configs, PIANO_CONFIG)) {
-                return record;
-            }
-        }
-
-        return null;
     }
 
     //-----------//
@@ -424,6 +348,78 @@ public class PartCollation
     public List<Record> getRecords ()
     {
         return records;
+    }
+
+    //--------------//
+    // isVoiceLabel //
+    //--------------//
+    /**
+     * Report whether the provided name is a simple voice label, like "I", "III", "S.A." or "B".
+     * <p>
+     * In choral scores, such labels vary along the score according to the voices that share the
+     * staff, and OCR is not reliable on them. So, they cannot be used to reject a part.
+     *
+     * @param name the name to check
+     * @return true if so
+     */
+    static boolean isVoiceLabel (String name)
+    {
+        return VOICE_LABEL.matcher(name).matches();
+    }
+
+    //-----------//
+    // matchCost //
+    //-----------//
+    /**
+     * Report the cost of assigning the candidate part to the provided record.
+     *
+     * @param partRef the candidate part
+     * @param record  the record to check
+     * @return the assignment cost, infinite if they are not compatible
+     */
+    private double matchCost (PartRef partRef,
+                              Record record)
+    {
+        final LogicalPart logical = record.logical;
+
+        // Check parts are compatible in terms of staves counts
+        if (logical.getStaffCount() != partRef.getStaffCount()) {
+            return Double.POSITIVE_INFINITY;
+        }
+
+        // Check parts are compatible in terms of line counts
+        // For backward compatibility w/ old OMRs, check is made only if line counts exist
+        final List<StaffConfig> staffConfigs = partRef.getStaffConfigs();
+
+        if (!staffConfigs.isEmpty() //
+                && !logical.getStaffConfigs().isEmpty() //
+                && !Objects.deepEquals(logical.getStaffConfigs(), staffConfigs)) {
+            return Double.POSITIVE_INFINITY;
+        }
+
+        double cost = 0;
+
+        // Check names
+        final String name = partRef.getName();
+        final String logicalName = logical.getName();
+
+        if ((name != null) && (logicalName != null) //
+                && !name.equalsIgnoreCase(logicalName) //
+                && !name.equalsIgnoreCase(logical.getAbbreviation())) {
+            if (!isVoiceLabel(name) && !isVoiceLabel(logicalName) //
+                    && !Objects.deepEquals(staffConfigs, PIANO_CONFIG)) {
+                return Double.POSITIVE_INFINITY;
+            }
+
+            cost += NAME_COST;
+        }
+
+        // Check clefs
+        if (!areClefsCompatible(partRef.getClefs(), record.clefs)) {
+            cost += CLEF_COST;
+        }
+
+        return cost;
     }
 
     //-----------------//
@@ -469,9 +465,26 @@ public class PartCollation
         /** Affiliated candidate parts. */
         final List<PartRef> partRefs = new ArrayList<>();
 
+        /** Clefs of the first affiliated part with known clefs, if any. */
+        String clefs;
+
         public Record (LogicalPart logical)
         {
             this.logical = logical;
+        }
+
+        /**
+         * Include the provided part in this record.
+         *
+         * @param partRef the part to include
+         */
+        void include (PartRef partRef)
+        {
+            partRefs.add(partRef);
+
+            if (clefs == null) {
+                clefs = partRef.getClefs();
+            }
         }
 
         @Override

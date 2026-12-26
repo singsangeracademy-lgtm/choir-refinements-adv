@@ -85,6 +85,14 @@ public class PartRef
     @XmlJavaTypeAdapter(type = boolean.class, value = Jaxb.BooleanPositiveAdapter.class)
     private boolean manual;
 
+    /**
+     * The clef at beginning of each staff in this part, one letter per staff.
+     * <p>
+     * Letter is G, F, C or P (percussion), and '?' if clef is not known.
+     */
+    @XmlAttribute(name = "clefs")
+    private String clefs;
+
     // Transient data
     //---------------
 
@@ -152,6 +160,16 @@ public class PartRef
         }
     }
 
+    /**
+     * Report the clef letter for each staff in part.
+     *
+     * @return the sequence of clef letters, or null if not known
+     */
+    public String getClefs ()
+    {
+        return clefs;
+    }
+
     public int getIndex ()
     {
         return systemRef.getParts().indexOf(this);
@@ -191,6 +209,11 @@ public class PartRef
     public boolean isManual ()
     {
         return manual;
+    }
+
+    public void setClefs (String clefs)
+    {
+        this.clefs = clefs;
     }
 
     public boolean setLogicalId (Integer logicalId)
@@ -241,6 +264,10 @@ public class PartRef
 
         if (name != null) {
             sb.append(" name:").append(name);
+        }
+
+        if (clefs != null) {
+            sb.append(" clefs:").append(clefs);
         }
 
         if (logicalId != null) {

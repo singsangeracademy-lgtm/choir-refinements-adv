@@ -838,6 +838,36 @@ public class Part
         return Collections.unmodifiableList(measures);
     }
 
+    //----------------//
+    // getClefLetters //
+    //----------------//
+    /**
+     * Report one letter per staff, to describe the kind of clef at beginning of staff.
+     *
+     * @return the sequence of clef letters
+     * @see PartRef#getClefs()
+     */
+    public String getClefLetters ()
+    {
+        final StringBuilder sb = new StringBuilder();
+        final Measure measure = getFirstMeasure();
+
+        for (int i = 0; i < staves.size(); i++) {
+            final ClefInter clef = (measure != null) ? measure.getFirstMeasureClef(i) : null;
+            final ClefInter.ClefKind kind = (clef != null) ? clef.getKind() : null;
+
+            sb.append(switch (kind) {
+                case null -> '?';
+                case TREBLE -> 'G';
+                case BASS, BARITONE -> 'F';
+                case TENOR, ALTO, MEZZO_SOPRANO, SOPRANO -> 'C';
+                case PERCUSSION -> 'P';
+            });
+        }
+
+        return sb.toString();
+    }
+
     //---------//
     // getName //
     //---------//
