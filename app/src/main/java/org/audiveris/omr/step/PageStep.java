@@ -23,8 +23,10 @@ package org.audiveris.omr.step;
 
 import org.audiveris.omr.score.MeasureFixer;
 import org.audiveris.omr.score.Page;
+import org.audiveris.omr.score.PartRef;
 import org.audiveris.omr.score.Score;
 import org.audiveris.omr.score.ScoreReduction;
+import org.audiveris.omr.sheet.Part;
 import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.SheetReduction;
 import org.audiveris.omr.sheet.SheetStub;
@@ -225,6 +227,17 @@ public class PageStep
                                 Impact impact)
     {
         if (impact.onParts) {
+            // Provide clefs information to parts collation
+            for (SystemInfo system : page.getSystems()) {
+                for (Part part : system.getParts()) {
+                    final PartRef partRef = part.getRef();
+
+                    if (partRef != null) {
+                        partRef.setClefs(part.getClefLetters());
+                    }
+                }
+            }
+
             // Collate parts into logicals
             final Score score = page.getScore();
             final List<SheetStub> theStubs = score.getBook().getValidSelectedStubs();
