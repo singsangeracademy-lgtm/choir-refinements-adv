@@ -432,6 +432,9 @@ public class SentenceInter
 
             switch (role) {
                 case Lyrics -> {
+                    // Split the syllables glued by OCR
+                    ((LyricLineInter) this).splitSyllables();
+
                     // Map each syllable with proper chord, in assigned staff
                     for (Inter wInter : getMembers()) {
                         final LyricItemInter item = (LyricItemInter) wInter;
