@@ -403,6 +403,50 @@ public class BarsRetriever
         }
     }
 
+    //-------------------//
+    // addCompletedBrace //
+    //-------------------//
+    /**
+     * Try to add a brace group, only one end of which has been detected on the page.
+     * <p>
+     * A brace always embraces at least two staves. So, if one end of the brace is missing (perhaps
+     * because of a hole or a stain in the page margin) we can accept a 2-staff group provided that:
+     * <ul>
+     * <li>The two staves are connected by barlines, but not connected to any other staff,
+     * <li>None of them belongs to another group.
+     * </ul>
+     *
+     * @param completed the completed 2-staff brace group
+     * @param allGroups (input/output) all groups in containing system
+     * @return true if group was added
+     */
+    private boolean addCompletedBrace (PartGroup completed,
+                                       List<PartGroup> allGroups)
+    {
+        final int firstId = completed.getFirstStaffId();
+        final int lastId = completed.getLastStaffId();
+
+        for (PartGroup pg : allGroups) {
+            final boolean isIncomplete = pg.isBrace() && (pg.getFirstStaffId() == firstId)
+                    && (pg.getLastStaffId() == firstId);
+
+            if (!isIncomplete && (pg.getFirstStaffId() <= lastId)
+                    && (pg.getLastStaffId() >= firstId)) {
+                return false;
+            }
+        }
+
+        if (!isPartConnected(staffManager.getStaff(firstId - 1), BOTTOM)
+                || !isTrueBraceGroup(completed)) {
+            return false;
+        }
+
+        logger.info("Staves {}-{} partial brace completed", firstId, lastId);
+        allGroups.add(completed);
+
+        return true;
+    }
+
     //--------------//
     // buildColumns //
     //--------------//
@@ -765,9 +809,35 @@ public class BarsRetriever
                                 activeGroups.remove(level);
                                 logger.debug("Staff#{} stop brace {}", staff.getId(), pg);
                             }
+                        } else if (bracePeak.isBraceEnd(BOTTOM) && (staff != system.getFirstStaff())) {
+                            // Top portion was missed, assume the brace starts at previous staff
+                            pg = new PartGroup(
+                                    level,
+                                    PartGroupingSymbol.brace,
+                                    botConn,
+                                    staff.getId() - 1);
+                            pg.setLastStaffId(staff.getId());
+                            addCompletedBrace(pg, allGroups);
                         } else {
                             logger.info("No brace partner at level:{} for {}", level, bracePeak);
                         }
+                    }
+                }
+            }
+
+            // Case of a brace whose bottom portion was missed
+            for (PartGroup pg : new ArrayList<>(allGroups)) {
+                if (pg.isBrace() && (pg.getFirstStaffId() == pg.getLastStaffId())
+                        && (pg.getFirstStaffId() < system.getLastStaff().getId())) {
+                    final PartGroup completed = new PartGroup(
+                            pg.getNumber(),
+                            PartGroupingSymbol.brace,
+                            pg.isBarline(),
+                            pg.getFirstStaffId());
+                    completed.setLastStaffId(pg.getFirstStaffId() + 1);
+
+                    if (addCompletedBrace(completed, allGroups)) {
+                        allGroups.remove(pg);
                     }
                 }
             }
