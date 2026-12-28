@@ -259,7 +259,48 @@ public class ClefBuilder
             purgeClefs(bestMap);
         }
 
+        checkOttavaBassa(bestMap, parts);
+
         return bestMap;
+    }
+
+    //------------------//
+    // checkOttavaBassa //
+    //------------------//
+    /**
+     * Look for a small "8" digit below the treble clef candidate, if any, and update the clef
+     * accordingly.
+     *
+     * @param bestMap (input/output) the best clef found per kind
+     * @param parts   all the glyph parts available
+     */
+    private void checkOttavaBassa (Map<ClefKind, ClefInter> bestMap,
+                                   List<Glyph> parts)
+    {
+        final ClefInter clef = bestMap.get(ClefKind.TREBLE);
+
+        if ((clef == null) || (clef.getShape() != G_CLEF)) {
+            return;
+        }
+
+        final Glyph clefGlyph = clef.getGlyph();
+
+        for (Glyph part : parts) {
+            if (OttavaDigit.isBelow(
+                    part,
+                    clefGlyph.getBounds(),
+                    staff.getSpecificInterline())) {
+                final Glyph compound = system.registerGlyph(
+                        GlyphFactory.buildGlyph(Arrays.asList(clefGlyph, part)),
+                        null);
+                bestMap.put(
+                        ClefKind.TREBLE,
+                        ClefInter.createValid(compound, G_CLEF_8VB, clef.getGrade(), staff));
+                logger.debug("Staff#{} ottava bassa clef", staff.getId());
+
+                return;
+            }
+        }
     }
 
     //--------------//
