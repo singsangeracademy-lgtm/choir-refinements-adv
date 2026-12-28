@@ -260,6 +260,45 @@ public class BeamStructure
         }
     }
 
+    //--------------------//
+    // completeStuckHooks //
+    //--------------------//
+    /**
+     * Provide the missing border for each hook which is stuck to a beam.
+     * <p>
+     * When a hook touches its beam, the border located between them cannot be observed.
+     * The missing border is created only if the isolated border is not longer than a hook, and if
+     * there is at least one beam with both borders observed.
+     *
+     * @param topMap    (input/output) configuration of top lines
+     * @param bottomMap (input/output) configuration of bottom lines
+     */
+    private void completeStuckHooks (SortedMap<Double, Line2D> topMap,
+                                     SortedMap<Double, Line2D> bottomMap)
+    {
+        final double height = params.typicalHeight;
+        final SortedMap<Double, Line2D> singleTops = new TreeMap<>();
+        final SortedMap<Double, Line2D> singleBottoms = new TreeMap<>();
+
+        topMap.forEach( (dy, line) -> {
+            if (lookupLine(dy + height, bottomMap) == null) {
+                singleTops.put(dy, line);
+            }
+        });
+        bottomMap.forEach( (dy, line) -> {
+            if (lookupLine(dy - height, topMap) == null) {
+                singleBottoms.put(dy, line);
+            }
+        });
+
+        if ((singleTops.size() == topMap.size()) || (singleBottoms.size() == bottomMap.size())) {
+            return; // No full beam
+        }
+
+        createHookBorders(singleTops, height, bottomMap);
+        createHookBorders(singleBottoms, -height, topMap);
+    }
+
     //-----------------------//
     // computeGlobalDistance //
     //-----------------------//
@@ -417,7 +456,12 @@ public class BeamStructure
         completeBorderLines(-1, globalSlope, bottomMap, topMap);
 
         if (topMap.size() != bottomMap.size()) {
-            return null; // This should never happen!
+            // Perhaps a hook is stuck to a beam, and thus exhibits only one border
+            completeStuckHooks(topMap, bottomMap);
+
+            if (topMap.size() != bottomMap.size()) {
+                return null;
+            }
         }
 
         // Loop on beam lines
@@ -484,6 +528,29 @@ public class BeamStructure
             Point2D rightPt = LineUtil.intersectionAtX(median, xRight);
             median.setLine(leftPt, rightPt);
         }
+    }
+
+    //-------------------//
+    // createHookBorders //
+    //-------------------//
+    /**
+     * Create the opposite border for each provided line, unless it is too long for a hook.
+     *
+     * @param singles  the lines with no opposite border
+     * @param dy       ordinate shift to the opposite border
+     * @param otherMap (output) configuration of opposite lines
+     */
+    private void createHookBorders (SortedMap<Double, Line2D> singles,
+                                    double dy,
+                                    SortedMap<Double, Line2D> otherMap)
+    {
+        singles.forEach( (offset, l) -> {
+            if ((l.getX2() - l.getX1()) <= params.maxHookWidth) {
+                otherMap.put(
+                        offset + dy,
+                        new Line2D.Double(l.getX1(), l.getY1() + dy, l.getX2(), l.getY2() + dy));
+            }
+        });
     }
 
     //----------------//
