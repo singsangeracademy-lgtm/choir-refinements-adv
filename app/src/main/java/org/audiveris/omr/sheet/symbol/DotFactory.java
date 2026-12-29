@@ -209,7 +209,7 @@ public class DotFactory
             }
         }
 
-        if (distance >= constants.minDyFromLine.getValue()) {
+        if (isFarFromLine(distance)) {
             if (glyph.isVip()) {
                 logger.info(
                         "VIP glyph#{} dot distance:{} OK",
@@ -228,6 +228,23 @@ public class DotFactory
 
             return false;
         }
+    }
+
+    //---------------//
+    // isFarFromLine //
+    //---------------//
+    /**
+     * Check whether the distance between dot center and line is sufficient.
+     * <p>
+     * In a low resolution image, a dot located between two lines often touches one of them.
+     * The dot glyph then includes a portion of the line, which moves its center towards the line.
+     *
+     * @param distance vertical distance, specified in interline fraction
+     * @return true if OK
+     */
+    static boolean isFarFromLine (double distance)
+    {
+        return distance >= constants.minDyFromLine.getValue();
     }
 
     //------------------//
@@ -669,7 +686,7 @@ public class DotFactory
             extends ConstantSet
     {
         private final Scale.Fraction minDyFromLine = new Scale.Fraction(
-                0.3,
+                0.25, // 0.3 was too high for a dot whose glyph includes a portion of staff line
                 "Minimum vertical distance between dot center and staff line/ledger");
     }
 
