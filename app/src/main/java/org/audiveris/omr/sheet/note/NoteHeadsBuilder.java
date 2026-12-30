@@ -57,6 +57,7 @@ import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.SystemInfo;
 import org.audiveris.omr.sheet.grid.LineInfo;
+import org.audiveris.omr.sheet.ledger.LedgersBuilder;
 import org.audiveris.omr.sig.GradeImpacts;
 import org.audiveris.omr.sig.SIGraph;
 import org.audiveris.omr.sig.inter.AbstractBeamInter;
@@ -887,6 +888,10 @@ public class NoteHeadsBuilder
                 pitch += (2 * dir);
 
                 for (LedgerInter ledger : set) {
+                    if (LedgersBuilder.isHeadSlice(ledger, sheet)) {
+                        continue;
+                    }
+
                     String p = "" + c++;
                     Glyph glyph = ledger.getGlyph();
                     LineAdapter adapter = new LedgerAdapter(staff, p, glyph);
