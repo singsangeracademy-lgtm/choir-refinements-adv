@@ -1132,6 +1132,54 @@ public class PeakGraph
     }
 
     //-------------//
+    // includePeak //
+    //-------------//
+    /**
+     * Include a peak found after the initial analysis, with its links to the peaks located in the
+     * staves above and below.
+     *
+     * @param peak  the new peak
+     * @param above the peak in staff above, perhaps null
+     * @param below the peak in staff below, perhaps null
+     * @return true if OK, false if the new peak is not aligned with its neighbors
+     */
+    boolean includePeak (StaffPeak peak,
+                         StaffPeak above,
+                         StaffPeak below)
+    {
+        final BarAlignment up = (above == null) ? null : checkAlignment(above, peak, true, true);
+        final BarAlignment down = (below == null) ? null : checkAlignment(peak, below, true, true);
+
+        if (((above != null) && (up == null)) || ((below != null) && (down == null))) {
+            return false;
+        }
+
+        final Filament filament = filamentBuilder.buildFilament(
+                peak,
+                params.bracketLookupExtension,
+                getSectionsByWidth(getMaxPeaksWidth()));
+
+        if (filament == null) {
+            return false;
+        }
+
+        peak.setFilament(filament);
+        projectorOf(peak.getStaff()).insertPeak(peak);
+
+        if (up != null) {
+            addEdge(above, peak, up);
+            checkConnection(up);
+        }
+
+        if (down != null) {
+            addEdge(peak, below, down);
+            checkConnection(down);
+        }
+
+        return true;
+    }
+
+    //-------------//
     // projectorOf //
     //-------------//
     private StaffProjector projectorOf (Staff staff)
