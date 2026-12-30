@@ -691,6 +691,107 @@ public class LedgersBuilder
                 (startPoint.getY() + stopPoint.getY()) / 2);
     }
 
+    //-------------//
+    // isHeadSlice //
+    //-------------//
+    /**
+     * Check whether the provided ledger is in fact just a slice of a note head.
+     * <p>
+     * Such ledger cannot be used as the support for a head.
+     *
+     * @param ledger the ledger to check, already assigned to a staff
+     * @param sheet  the containing sheet
+     * @return true if so
+     */
+    public static boolean isHeadSlice (LedgerInter ledger,
+                                       Sheet sheet)
+    {
+        final InterlineScale staffScale = sheet.getScale().getInterlineScale(
+                ledger.getStaff().getSpecificInterline());
+
+        return !isProtruding(
+                sheet.getPicture().getSource(Picture.SourceKey.BINARY),
+                ledger.getGlyph().getBounds(),
+                staffScale.toPixels(constants.minProtrusion),
+                staffScale.toPixels(constants.maxProtrusionHeight));
+    }
+
+    //--------------//
+    // isProtruding //
+    //--------------//
+    /**
+     * Check whether the ledger candidate protrudes as a thin line on at least one side.
+     * <p>
+     * A true ledger is always wider than the note head it supports.
+     * A candidate with no thin end is just a slice of a note head, typically a head located right
+     * below or above the staff.
+     *
+     * @param buffer    the binary image
+     * @param box       bounds of the ledger candidate
+     * @param minLength minimum length of the thin portion, in pixels
+     * @param maxHeight maximum height of the thin portion, in pixels
+     * @return true if so
+     */
+    static boolean isProtruding (ByteProcessor buffer,
+                                 Rectangle box,
+                                 int minLength,
+                                 int maxHeight)
+    {
+        for (int dir : new int[] { 1, -1 }) {
+            final int start = (dir > 0) ? box.x : ((box.x + box.width) - 1);
+            int length = 0;
+
+            while ((length < box.width) //
+                    && (getInkHeight(buffer, start + (dir * length), box) <= maxHeight)) {
+                if (++length >= minLength) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    //--------------//
+    // getInkHeight //
+    //--------------//
+    /**
+     * Report the height of the vertical run of black pixels which crosses the box at provided
+     * abscissa.
+     *
+     * @param buffer the binary image
+     * @param x      the provided abscissa
+     * @param box    the box to cross
+     * @return the run height, 0 if there is no black pixel within the box
+     */
+    private static int getInkHeight (ByteProcessor buffer,
+                                     int x,
+                                     Rectangle box)
+    {
+        final int bottom = box.y + box.height;
+        int top = box.y;
+
+        while ((top < bottom) && (buffer.get(x, top) != 0)) {
+            top++;
+        }
+
+        if (top == bottom) {
+            return 0;
+        }
+
+        int end = top;
+
+        while ((top > 0) && (buffer.get(x, top - 1) == 0)) {
+            top--;
+        }
+
+        while ((end < (buffer.getHeight() - 1)) && (buffer.get(x, end + 1) == 0)) {
+            end++;
+        }
+
+        return (end - top) + 1;
+    }
+
     //~ Inner Classes ------------------------------------------------------------------------------
 
     //-----------//
@@ -764,6 +865,14 @@ public class LedgersBuilder
         private final Scale.Fraction minLedgerLengthLow2 = new Scale.Fraction(
                 1.4,
                 "Low Minimum long length for a ledger");
+
+        private final Scale.Fraction minProtrusion = new Scale.Fraction(
+                0.16,
+                "Minimum length of ledger thin portion, on left or right side");
+
+        private final Scale.Fraction maxProtrusionHeight = new Scale.Fraction(
+                0.5,
+                "Maximum height of ledger thin portion");
 
         private final Scale.Fraction maxLedgerLength = new Scale.Fraction(
                 20,
