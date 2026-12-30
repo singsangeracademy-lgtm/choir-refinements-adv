@@ -545,6 +545,62 @@ public class BarsRetriever
         }
     }
 
+    //-----------------//
+    // completeColumns //
+    //-----------------//
+    /**
+     * Try to complete the columns where just one peak is missing.
+     * <p>
+     * When a symbol (accidental, parenthesis, ...) is stuck to a barline in one staff, the peak of
+     * this staff is discarded, and the whole column would be purged.
+     * <p>
+     * Knowing the precise location of the missing peak, we can be less strict about what is found on
+     * its sides.
+     * At least two other staves are needed to be sure that this column is not made of mere stems.
+     */
+    private void completeColumns ()
+    {
+        for (SystemInfo system : sheet.getSystems()) {
+            final List<BarColumn> columns = columnMap.get(system);
+
+            for (int i = getStartColumnIndex(columns) + 1; i < columns.size(); i++) {
+                final BarColumn column = columns.get(i);
+                final StaffPeak[] peaks = column.getPeaks();
+                int missing = -1;
+                int count = 0;
+
+                for (int idx = 0; idx < peaks.length; idx++) {
+                    if (peaks[idx] == null) {
+                        missing = idx;
+                    } else if (!peaks[idx].isBrace()) {
+                        count++;
+                    }
+                }
+
+                if ((missing == -1) || (count < 2) || (count != (peaks.length - 1))) {
+                    continue;
+                }
+
+                final Staff staff = system.getStaves().get(missing);
+                final StaffPeak peak = projectorOf(staff).lookupPeak(
+                        column.getXDsk(),
+                        (int) Math.rint(column.getWidth()),
+                        params.maxColumnDx);
+
+                if (peak != null) {
+                    final StaffPeak above = (missing > 0) ? peaks[missing - 1] : null;
+                    final StaffPeak below = (missing < (peaks.length - 1)) ? peaks[missing + 1]
+                            : null;
+
+                    if (peakGraph.includePeak(peak, above, below)) {
+                        column.addPeak(peak);
+                        logger.debug("Completed {}", column);
+                    }
+                }
+            }
+        }
+    }
+
     //---------------//
     // contextualize //
     //---------------//
@@ -1959,6 +2015,9 @@ public class BarsRetriever
 
         watch.start("detectStartColumns");
         detectStartColumns(); // Detect start columns
+
+        watch.start("completeColumns");
+        completeColumns(); // Complete the columns where just one peak is missing
 
         watch.start("purgePartialColumns");
         purgePartialColumns(); // Purge partial columns after start

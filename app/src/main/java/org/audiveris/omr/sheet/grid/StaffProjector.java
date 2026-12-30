@@ -33,6 +33,7 @@ import org.audiveris.omr.sheet.Picture;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Scale.InterlineScale;
 import org.audiveris.omr.sheet.Sheet;
+import org.audiveris.omr.sheet.Skew;
 import org.audiveris.omr.sheet.Staff;
 import org.audiveris.omr.sheet.grid.StaffPeak.Attribute;
 import org.audiveris.omr.sig.GradeImpacts;
@@ -56,6 +57,7 @@ import ij.process.ByteProcessor;
 import java.awt.Color;
 import java.awt.Point;
 import java.awt.geom.Line2D;
+import java.awt.geom.Point2D;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -1103,6 +1105,108 @@ public class StaffProjector
         peakGraph.addVertex(toInsert);
     }
 
+    //------------//
+    // insertPeak //
+    //------------//
+    /**
+     * Insert a new peak at its proper location in the sequence of peaks.
+     *
+     * @param toInsert the new peak to insert
+     */
+    void insertPeak (StaffPeak toInsert)
+    {
+        int index = 0;
+
+        while ((index < peaks.size()) && (peaks.get(index).compareTo(toInsert) < 0)) {
+            index++;
+        }
+
+        peaks.add(index, toInsert);
+        peakGraph.addVertex(toInsert);
+    }
+
+    //------------//
+    // lookupPeak //
+    //------------//
+    /**
+     * Look for a bar peak at a location known from the other staves of the system.
+     * <p>
+     * The presence of chunks on peak sides is not checked, but the peak must be black over the whole
+     * staff height, with a width similar to the other peaks.
+     *
+     * @param xDsk  the (de-skewed) target abscissa for peak center
+     * @param width the typical width of peaks in column
+     * @param maxDx the maximum distance between target and peak center
+     * @return the peak found or null. It is not yet included in the sequence of peaks.
+     */
+    StaffPeak lookupPeak (double xDsk,
+                          int width,
+                          double maxDx)
+    {
+        if (staff.isOneLineStaff()) {
+            return null;
+        }
+
+        final Skew skew = sheet.getSkew();
+        final int xRaw = sheet.xClamp((int) Math.rint(xDsk));
+        final double yMid = (staff.getFirstLine().yAt(xRaw) + staff.getLastLine().yAt(xRaw)) / 2.0;
+        final double yDsk = skew.deskewed(new Point2D.Double(xRaw, yMid)).getY();
+        final double target = skew.skewed(new Point2D.Double(xDsk, yDsk)).getX();
+        final int xMin = sheet.xClamp((int) Math.floor(target - maxDx - width));
+        final int xMax = sheet.xClamp((int) Math.ceil(target + maxDx + width));
+        final double minRatio = constants.minBlackRatio.getValue();
+
+        // Look for the best range of abscissae with full black height
+        int bestStart = -1;
+        int bestStop = -1;
+        int start = -1;
+
+        for (int x = xMin; x <= (xMax + 1); x++) {
+            boolean black = false;
+
+            if (x <= xMax) {
+                final int height = staff.getLastLine().yAt(x) - staff.getFirstLine().yAt(x);
+                black = projection.getValue(x) >= (minRatio * height);
+            }
+
+            if (black) {
+                if (start == -1) {
+                    start = x;
+                }
+            } else if (start != -1) {
+                final double dist = Math.abs(((start + x - 1) / 2.0) - target);
+
+                if ((dist <= maxDx) && ((bestStart == -1) || (dist < Math.abs(
+                        ((bestStart + bestStop) / 2.0) - target)))) {
+                    bestStart = start;
+                    bestStop = x - 1;
+                }
+
+                start = -1;
+            }
+        }
+
+        // Full black range can be slightly thinner than the peak, but not really thicker
+        final int range = bestStop - bestStart + 1;
+
+        if ((bestStart == -1) || ((2 * range) < width) || (range > (width + 2))) {
+            return null;
+        }
+
+        final int xMid = (bestStart + bestStop) / 2;
+        final StaffPeak peak = new StaffPeak(
+                staff,
+                staff.getFirstLine().yAt(xMid),
+                staff.getLastLine().yAt(xMid),
+                bestStart,
+                bestStop,
+                new AbstractStaffVerticalInter.Impacts(1, 1, 1, 1, 0, 0));
+        peak.computeDeskewedCenter(skew);
+        logger.debug("Staff#{} completed {}", staff.getId(), peak);
+
+        return peak;
+    }
+
     //------//
     // plot //
     //------//
@@ -1674,6 +1778,10 @@ public class StaffProjector
         private final Scale.Fraction barThreshold = new Scale.Fraction(
                 2.5,
                 "Minimum cumul value to detect bar peak");
+
+        private final Constant.Ratio minBlackRatio = new Constant.Ratio(
+                0.95,
+                "Minimum black ratio over staff height for a peak known from the other staves");
 
         private final Scale.Fraction braceThreshold = new Scale.Fraction(
                 1.1,
