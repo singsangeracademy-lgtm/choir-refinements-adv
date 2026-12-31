@@ -661,6 +661,13 @@ public class ShapeChecker
                     return false;
                 }
 
+                // A digit is never flat, but a piece of wedge or slur is
+                if (isFlatTuplet(glyph.getBounds())) {
+                    eval.failure = new Evaluation.Failure("flat");
+
+                    return false;
+                }
+
                 //                // Simply check the tuplet character via OCR, if available
                 //                // Nota: We should avoid multiple OCR calls on the same glyph
                 //                if (TextBuilder.getOcr().isAvailable()) {
@@ -844,6 +851,20 @@ public class ShapeChecker
         return list;
     }
 
+    //--------------//
+    // isFlatTuplet //
+    //--------------//
+    /**
+     * Tell whether the provided box is too flat to contain a tuplet digit.
+     *
+     * @param box bounds of the tuplet candidate
+     * @return true if too flat
+     */
+    static boolean isFlatTuplet (Rectangle box)
+    {
+        return box.width > (box.height * constants.maxTupletAspect.getValue());
+    }
+
     //~ Inner Classes ------------------------------------------------------------------------------
 
     //---------//
@@ -949,6 +970,10 @@ public class ShapeChecker
                 "PitchPosition",
                 15.0,
                 "Minimum absolute pitch position for a title");
+
+        private final Constant.Ratio maxTupletAspect = new Constant.Ratio(
+                1.5,
+                "Maximum width / height ratio for a tuplet sign");
 
         private final Constant.Double maxTupletPitchPosition = new Constant.Double(
                 "PitchPosition",
