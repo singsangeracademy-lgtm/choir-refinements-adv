@@ -31,6 +31,7 @@ import org.audiveris.omr.glyph.GlyphCluster;
 import org.audiveris.omr.glyph.GlyphGroup;
 import org.audiveris.omr.glyph.GlyphLink;
 import org.audiveris.omr.glyph.Glyphs;
+import org.audiveris.omr.glyph.Shape;
 import org.audiveris.omr.glyph.Grades;
 import org.audiveris.omr.math.GeoUtil;
 import org.audiveris.omr.sheet.Scale;
@@ -204,12 +205,16 @@ public class SymbolsBuilder
             return;
         }
 
-        final Evaluation[] evals = classifier.evaluate(
+        Evaluation[] evals = classifier.evaluate(
                 glyph,
                 system,
                 constants.maxEvaluationCount.getValue(),
                 Grades.symbolMinGrade,
                 EnumSet.of(Classifier.Condition.CHECKED));
+
+        if (Math.abs(closestStaff.pitchPositionOf(center)) <= 4) {
+            evals = promoteRest(evals, glyph);
+        }
 
         // Create one interpretation for each acceptable evaluation
         final SIGraph sig = system.getSig();
@@ -304,6 +309,37 @@ public class SymbolsBuilder
         return false;
     }
 
+    //-------------//
+    // isClearRest //
+    //-------------//
+    /**
+     * Tell whether an eighth rest clearly wins over any other shape, even with a low grade.
+     * <p>
+     * The rest design varies with the publishers, and an unusual one gets a low grade, though no
+     * other shape comes close.
+     *
+     * @param evals     the best raw evaluations, by decreasing grade
+     * @param box       the glyph bounds
+     * @param interline the staff interline
+     * @return true if so
+     */
+    static boolean isClearRest (Evaluation[] evals,
+                                Rectangle box,
+                                int interline)
+    {
+        if ((evals.length == 0) || (evals[0].shape != Shape.EIGHTH_REST)) {
+            return false;
+        }
+
+        final double second = (evals.length > 1) ? evals[1].grade : 0;
+
+        return (evals[0].grade >= constants.minClearRestGrade.getValue()) //
+                && (evals[0].grade >= (second * constants.minClearRestRatio.getValue())) //
+                && (box.width <= (interline * constants.maxClearRestWidth.getValue())) //
+                && (box.height >= (interline * constants.minClearRestHeight.getValue())) //
+                && (box.height <= (interline * constants.maxClearRestHeight.getValue()));
+    }
+
     //-----------------//
     // processClusters //
     //-----------------//
@@ -355,6 +391,43 @@ public class SymbolsBuilder
         }
     }
 
+    //-------------//
+    // promoteRest //
+    //-------------//
+    /**
+     * Use an eighth rest when the glyph has no acceptable evaluation but is clearly such a rest.
+     *
+     * @param evals the acceptable evaluations
+     * @param glyph the evaluated glyph
+     * @return the evaluations to use
+     */
+    private Evaluation[] promoteRest (Evaluation[] evals,
+                                      Glyph glyph)
+    {
+        for (Evaluation eval : evals) {
+            if (eval.grade >= constants.clearRestGrade.getValue()) {
+                return evals;
+            }
+        }
+
+        final Evaluation[] raws = classifier.evaluate(
+                glyph,
+                system,
+                2,
+                0.0,
+                EnumSet.noneOf(Classifier.Condition.class));
+
+        if (!isClearRest(raws, glyph.getBounds(), sheet.getInterline())) {
+            return evals;
+        }
+
+        logger.debug("Clear rest {} for {}", raws[0], glyph);
+
+        return new Evaluation[]
+        {
+                new Evaluation(Shape.EIGHTH_REST, constants.clearRestGrade.getValue()) };
+    }
+
     //-------------------//
     // retrieveFineBoxes //
     //-------------------//
@@ -398,6 +471,30 @@ public class SymbolsBuilder
                 "Evaluations",
                 2,
                 "Maximum number of evaluations kept for a symbol");
+
+        private final Constant.Ratio clearRestGrade = new Constant.Ratio(
+                0.7,
+                "Grade assigned to a clear eighth rest");
+
+        private final Constant.Ratio minClearRestGrade = new Constant.Ratio(
+                0.3,
+                "Minimum raw grade for a clear eighth rest");
+
+        private final Constant.Ratio minClearRestRatio = new Constant.Ratio(
+                5.0,
+                "Minimum ratio between a clear eighth rest and the next shape");
+
+        private final Constant.Ratio maxClearRestWidth = new Constant.Ratio(
+                1.35,
+                "Maximum width, in interlines, of a clear eighth rest");
+
+        private final Constant.Ratio minClearRestHeight = new Constant.Ratio(
+                1.5,
+                "Minimum height, in interlines, of a clear eighth rest");
+
+        private final Constant.Ratio maxClearRestHeight = new Constant.Ratio(
+                2.5,
+                "Maximum height, in interlines, of a clear eighth rest");
 
         private final Scale.Fraction maxGap = new Scale.Fraction(
                 0.8,
